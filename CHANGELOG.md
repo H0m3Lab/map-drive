@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
+### Security
+- A share name containing a newline (or another control character) could add extra lines to the systemd mount
+  unit / fstab entry written as root. Such names are now refused.
+
 ## [0.1.1] - 2026-11-24
 
 ### Fixed
