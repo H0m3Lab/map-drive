@@ -25,6 +25,13 @@ check "unc no share"       ""                  "$(norm_share '\\nas')"
 check "unc no slashes"     ""                  "$(norm_share 'nas/share')"
 check "unc space in host"  ""                  "$(norm_share '//my nas/share')"
 check "unc display"        '\\nas\MyFiles'     "$(unc //nas/MyFiles)"
+# Claude audit 2026-12-09: the share was readable by every local account; % was expanded by systemd
+check "mount: owner only"  "credentials=/etc/cifs-credentials/z,uid=1000,gid=1000,file_mode=0600,dir_mode=0700,iocharset=utf8,soft" \
+                           "$(mount_options z 1000 1000)"
+check "unc newline refused" ""                  "$(norm_share $'//nas/share\nOptions=x')"   # 0.1.2 fix, no test until now
+check "unc tab refused"    ""                  "$(norm_share $'//nas/sh\tare')"
+check "unit % escaped"     "//nas/100%%s"      "$(unit_esc //nas/100%s)"
+check "unit no % as is"    "//nas/MyFiles"     "$(unit_esc //nas/MyFiles)"
 
 places_add z "Z (MyFiles)"
 places_add z "Z (MyFiles)"   # second call must not duplicate

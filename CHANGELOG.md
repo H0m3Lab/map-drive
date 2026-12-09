@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
+### Security
+- A mapped drive's files and folders were mounted 0644/0755, so every local account on the PC could read the share
+  with the owner's NAS login. New mappings are owner-only (0600/0700). Existing drives: remove and map again, or
+  change `file_mode`/`dir_mode` in `/etc/systemd/system/mnt-<letter>.mount`.
+- A `%` in a share name was expanded by systemd in the generated unit; it is now escaped.
+- The temporary copy of the NAS password is removed even when mapping is interrupted.
+- Regression test for the 0.1.2 control-character check. (Claude weekly audit 2026-12-09.)
+
 ## [0.1.2] - 2026-12-08
 
 ### Security
