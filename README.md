@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="map-drive logo" width="120"></p>
+
 # map-drive
 
 "Map network drive" for Linux, without the extras. One small bash script that connects a Windows or
