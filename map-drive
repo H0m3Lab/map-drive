@@ -101,8 +101,10 @@ entry = (' <bookmark href="%s">\n  <title>%s</title>\n  <info>\n'
 i = s.rfind("</xbel>")
 if i < 0:
     sys.exit("map-drive: %s looks broken; not changed" % path)
-import os   # written beside it and renamed: a crash never leaves half a file
+import os, shutil   # written beside it and renamed: a crash never leaves half a file. A link stays a link.
+path = os.path.realpath(path)
 open(path + ".tmp", "w", encoding="utf-8").write(s[:i] + entry + s[i:])
+shutil.copymode(path, path + ".tmp")
 os.replace(path + ".tmp", path)
 PY
   fi
@@ -121,8 +123,10 @@ path, href = sys.argv[1], sys.argv[2]
 s = open(path, encoding="utf-8").read()
 s2 = re.sub(r'\n?[ \t]*<bookmark href="' + re.escape(href) + r'">.*?</bookmark>', '', s, flags=re.S)
 if s2 != s:
-    import os
+    import os, shutil
+    path = os.path.realpath(path)
     open(path + ".tmp", "w", encoding="utf-8").write(s2)
+    shutil.copymode(path, path + ".tmp")
     os.replace(path + ".tmp", path)
 PY
   fi
@@ -163,17 +167,30 @@ do_remove() {
   sudo true || { err "Drive ${l^^}: not removed (sudo was refused)."; return 1; }
   sudo systemctl disable --now "$u.automount" 2>/dev/null
   sudo systemctl stop "$u.mount" 2>/dev/null
-  if mountpoint -q "/mnt/$l"; then
+  if timeout 10 mountpoint -q "/mnt/$l"; then
     err "Drive ${l^^}: is in use, not removed. Close the files and windows that use it, then try again."
-    sudo systemctl enable --now "$u.automount" 2>/dev/null
+    # it is still connected, so only "after a restart" has to be switched on again
+    sudo systemctl enable "$u.automount" >/dev/null 2>&1 || err "It will NOT reconnect after a restart."
     return 1
   fi
   sudo rm -f "$UNIT_DIR/$u.mount" "$UNIT_DIR/$u.automount" "$CRED_DIR/$l" \
-    || { err "Drive ${l^^}: could not remove its settings."; return 1; }
+    || { sudo systemctl daemon-reload; err "Drive ${l^^}: could not remove its settings."; return 1; }
   sudo systemctl daemon-reload
   sudo rmdir "/mnt/$l" 2>/dev/null
   places_remove "$l"
   say "Drive ${l^^}: removed."
+}
+
+# Take away what do_map made for a drive that did not work out: both units, the saved login and the folder.
+# Proven: tests/test.sh "undo_map removes the login and both units"
+undo_map() {
+  local u="mnt-$1"
+  rm -f "${tmp:-}"
+  sudo systemctl disable --now "$u.automount" >/dev/null 2>&1
+  sudo systemctl stop "$u.mount" 2>/dev/null
+  sudo rm -f "$UNIT_DIR/$u.mount" "$UNIT_DIR/$u.automount" "$CRED_DIR/$1"
+  sudo systemctl daemon-reload; sudo rmdir "/mnt/$1" 2>/dev/null
+  return 0
 }
 
 # Ask for what is missing, save the login for root only, write the two units, try the mount once, then switch on
@@ -222,13 +239,14 @@ do_map() {
   # the temp copy of the NAS password is removed however this ends (Ctrl+C, a failed sudo, ...)
   tmp=$(umask 077; mktemp) || return 1
   trap 'rm -f "$tmp"' EXIT
-  trap 'rm -f "$tmp"; exit 130' INT TERM   # stop here: carrying on would save a half-finished login
+  # Ctrl+C from here until the drive is switched on: undo everything and stop, so no login or half a drive stays behind
+  trap 'echo; err "Stopped. Nothing was kept."; undo_map "$l"; exit 130' INT TERM
   # printf is part of bash, so the password is never an argument of a program (untested).
   printf 'username=%s\npassword=%s\n' "$nuser" "$npass" > "$tmp"
   npass=""
   sudo install -d -m 700 -o root -g root "$CRED_DIR"
   sudo install -m 600 -o root -g root "$tmp" "$CRED_DIR/$l"
-  rm -f "$tmp"; trap - EXIT INT TERM
+  rm -f "$tmp"; trap - EXIT
 
   uidn=$(id -u); gidn=$(id -g)
   sudo install -d -m 755 "/mnt/$l"
@@ -264,8 +282,7 @@ EOF
     err "Could not connect to $(unc "$share"). Reason:"
     sudo journalctl -u "$u.mount" -n 6 --no-pager -o cat | grep -v '^$' >&2
     err "Nothing was kept. Check the share name, username and password, then try again."
-    sudo rm -f "$UNIT_DIR/$u.mount" "$UNIT_DIR/$u.automount" "$CRED_DIR/$l"
-    sudo systemctl daemon-reload; sudo rmdir "/mnt/$l" 2>/dev/null
+    undo_map "$l"; trap - INT TERM
     return 1
   fi
   # The test mount worked. Hand the path over to the automount (it refuses to start on a path
@@ -274,8 +291,12 @@ EOF
   if ! sudo systemctl enable --now "$u.automount" >/dev/null 2>&1; then
     err "Could not turn on connect-when-opened. See: journalctl -u $u.automount"
     boot=0
-    sudo systemctl start "$u.mount"   # at least connected until the next restart
+    # at least connected until the next restart
+    if ! sudo systemctl start "$u.mount"; then
+      undo_map "$l"; trap - INT TERM; err "Nothing was kept."; return 1
+    fi
   fi
+  trap - INT TERM
   ls "/mnt/$l" >/dev/null 2>&1
 
   name=${share##*/}

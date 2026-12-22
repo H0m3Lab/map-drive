@@ -11,7 +11,7 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 - `--remove` no longer says "removed" when sudo was refused or the drive is still in use.
 - When reconnect-at-boot cannot be switched on, it says so instead of promising it, and keeps the drive connected.
-- Ctrl+C during setup really stops it.
+- Ctrl+C during setup really stops it, and takes back everything made so far, the saved login included.
 - The KDE sidebar file is written beside the original and renamed, so a crash cannot damage it.
 
 ### Docs

@@ -52,6 +52,44 @@ check "other entry kept"   "1" "$(grep -c 'href="file:///mnt/y"' "$MAP_DRIVE_PLA
 python3 -c 'import sys,xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' "$MAP_DRIVE_PLACES" \
   && echo "ok   kde file still valid after remove" || { echo "FAIL kde file broken after remove"; fail=1; }
 
+# --- Setting up a drive, with a stand-in sudo: files land in $T, nothing is mounted ---
+UNIT_DIR="$T/units"; CRED_DIR="$T/cred"; mkdir -p "$UNIT_DIR" "$CRED_DIR"
+mkdir -p "$T/bin"; printf '#!/bin/sh\n' > "$T/bin/mount.cifs"; chmod +x "$T/bin/mount.cifs"; PATH="$T/bin:$PATH"
+sudo() {
+  case "$1 ${2:-}" in
+    "install -m") cp "${@: -2:1}" "${@: -1}" ;;       # the login file
+    "install -d"|"rmdir "*) ;;                        # real folders under / are left alone
+    "tee "*) cat > "$2" ;;
+    "rm -f") command "$@" ;;
+    "systemctl start") case $START in ctrl-c) kill -INT "$BASHPID"; sleep 1 ;; fail) return 1 ;; esac ;;
+    "systemctl enable") [ "$ENABLE" = ok ] ;;
+  esac
+}
+left() { find "$UNIT_DIR" "$CRED_DIR" -type f | wc -l; }
+try_map() { START=$1; ENABLE=$2; ( do_map x //nas/share <<< $'user\nnot-a-real-one' ) > "$T/out" 2>&1; }
+
+try_map ctrl-c ok; rc=$?
+check "Ctrl+C stops with 130"                       "130" "$rc"
+check "undo_map removes the login and both units"   "0"   "$(left)"
+try_map fail ok; rc=$?
+check "a drive that can't connect: exit 1"          "1"   "$rc"
+check "a drive that can't connect: nothing kept"    "0"   "$(left)"
+try_map ok no
+check "no reconnect after a restart: says so"       "1"   "$(grep -c 'does NOT reconnect' "$T/out")"
+( do_remove x ) > /dev/null 2>&1
+try_map ok ok; rc=$?
+check "a good drive: exit 0"                        "0"   "$rc"
+check "a good drive: login and both units"          "3"   "$(left)"
+check "a good drive: says it reconnects"            "1"   "$(grep -c 'reconnects by itself' "$T/out")"
+( do_remove x ) > "$T/out" 2>&1
+check "removed: nothing left"                       "0"   "$(left)"
+unset -f sudo
+
+mv "$MAP_DRIVE_PLACES" "$T/real.xbel"; ln -s "$T/real.xbel" "$MAP_DRIVE_PLACES"; chmod 640 "$T/real.xbel"
+places_add w "W (link)"
+check "a linked sidebar file stays a link"          "yes" "$([ -L "$MAP_DRIVE_PLACES" ] && echo yes)"
+check "and is updated, with its rights"             "1 640" "$(grep -c 'mnt/w' "$T/real.xbel") $(stat -c %a "$T/real.xbel")"
+
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo "ok   version $VERSION" || { echo "FAIL version [$VERSION]"; fail=1; }
 
 [ $fail = 0 ] && echo "All tests passed." || { echo "Some tests FAILED."; exit 1; }
