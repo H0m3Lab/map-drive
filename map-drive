@@ -13,6 +13,14 @@
 # in /etc/cifs-credentials/<letter>, readable by root alone. Needs: bash, systemd, sudo, python3,
 # mount.cifs (cifs-utils). Optional settings: /etc/map-drive.conf (see map-drive.conf.example).
 
+# Notes for maintainers (the header above is also the --help text: main prints lines 2 to 15 of this file, so keep
+# it at exactly those lines).
+#   Runs as:    the normal user; each step that needs root uses sudo
+#   Writes:     as root /etc/systemd/system/mnt-<letter>.mount + .automount, /etc/cifs-credentials/<letter>, /mnt/<letter>;
+#               as the user the sidebar files of KDE and GTK
+#   Untrusted:  the share name (it ends up in files root reads), so norm_share checks it. /etc/map-drive.conf is run as
+#               bash, so only root may be able to change it.
+# --- Settings ---
 VERSION="0.1.3"
 
 set -u
@@ -27,6 +35,7 @@ MOUNT_OPTIONS="iocharset=utf8,soft"
 # shellcheck disable=SC1090
 [ -r "$CONF" ] && . "$CONF"
 
+# --- Small helpers (no side effects; tests/test.sh covers them) ---
 say() { printf '\033[1;32m%s\033[0m\n' "$*"; }
 err() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; }
 
@@ -42,7 +51,8 @@ norm_share() {
   local s
   s=$(printf '%s' "$1" | tr '\\' '/')
   s=${s%/}
-  # control characters (a newline above all) would add lines to the root-written .mount unit / fstab entry
+  # control characters (a newline above all) would add lines to the root-written .mount unit: refused
+  # Proven: tests/test.sh "unc newline refused", "unc tab refused"
   [[ "$s" == *[[:cntrl:]]* ]] && return 1
   [[ "$s" =~ ^//[^/[:space:]]+/[^/].* ]] && printf '%s' "$s"
 }
@@ -51,14 +61,20 @@ norm_share() {
 unc() { printf '%s' "$1" | tr '/' '\\'; }
 
 # systemd expands %X specifiers in unit values: a share like //nas/100%s must be written as 100%%s
+# Proven: tests/test.sh "unit % escaped"
 unit_esc() { printf '%s' "${1//%/%%}"; }
 
 # cifs mount options: files and folders belong to the user who mapped the drive and nobody else on this PC
-# (before 0.1.3 they were 0644/0755, so every local account could read the share with the owner's NAS login)
+# (otherwise every local account could read the share with the owner's NAS login).
+# Proven: tests/test.sh "mount: owner only" (the options text; the mounted result is untested)
 mount_options() {   # mount_options <letter> <uid> <gid>
   printf 'credentials=%s/%s,uid=%s,gid=%s,file_mode=0600,dir_mode=0700,%s' "$CRED_DIR" "$1" "$2" "$3" "$MOUNT_OPTIONS"
 }
 
+# --- File manager sidebar ---
+# Add a sidebar entry for KDE and GTK. An entry that is already there is left alone. The KDE file is XML with other
+# programs' entries in it, so python3 inserts one escaped entry and keeps the rest; a file without the closing tag is not
+# touched. Proven: tests/test.sh ("kde entry once", "title with & and < is escaped").
 places_add() {   # places_add <letter> <title>
   local href="file:///mnt/$1" title=$2
   mkdir -p "$(dirname "$PLACES")"
@@ -71,6 +87,7 @@ places_add() {   # places_add <letter> <title>
 X
   fi
   if ! grep -q "href=\"$href\"" "$PLACES"; then
+    # One backup, replaced each time an entry is added.
     cp -p "$PLACES" "$PLACES.bak-map-drive" 2>/dev/null
     python3 - "$PLACES" "$href" "$title" <<'PY' || return 1
 import sys
@@ -92,6 +109,7 @@ PY
   grep -q "^$href " "$GTK_BOOKMARKS" || printf '%s %s\n' "$href" "$title" >> "$GTK_BOOKMARKS"
 }
 
+# Take out only this letter's entries. Proven: tests/test.sh "other entry kept", "kde file still valid after remove".
 places_remove() {   # places_remove <letter>
   local href="file:///mnt/$1"
   if [ -f "$PLACES" ]; then
@@ -110,6 +128,8 @@ PY
   fi
 }
 
+# --- Commands ---
+# Show only drives made by map-drive (marker line in the unit) and whether each is connected right now.
 do_list() {
   local f l what st found=0
   for f in "$UNIT_DIR"/mnt-?.mount; do
@@ -126,6 +146,8 @@ do_list() {
   [ $found = 1 ] || echo "  No mapped drives."
 }
 
+# Disconnect and forget one drive. A unit without the marker line was made by someone else and is never touched
+# (untested). Errors of the stop commands are hidden, so an already stopped drive can still be removed.
 do_remove() {
   local l u
   l=$(norm_letter "${1:-}") || true
@@ -142,6 +164,8 @@ do_remove() {
   say "Drive ${l^^}: removed."
 }
 
+# Ask for what is missing, save the login for root only, write the two units, try the mount once, then switch on
+# connect-when-opened. If the try fails, the units, the login and the folder are removed again.
 do_map() {
   local l share u nuser npass tmp name uidn gidn
   command -v mount.cifs >/dev/null 2>&1 || [ -x /usr/sbin/mount.cifs ] || [ -x /sbin/mount.cifs ] || {
@@ -163,6 +187,7 @@ do_map() {
   if [ -e "$UNIT_DIR/$u.mount" ]; then
     err "Drive ${l^^}: is already mapped. Remove it first:  map-drive --remove ${l^^}"; return 1
   fi
+  # Never mount over something that is already there.
   if mountpoint -q "/mnt/$l" 2>/dev/null; then
     err "/mnt/$l is already in use by something else."; return 1
   fi
@@ -185,6 +210,7 @@ do_map() {
   # the temp copy of the NAS password is removed however this ends (Ctrl+C, a failed sudo, ...)
   tmp=$(umask 077; mktemp) || return 1
   trap 'rm -f "$tmp"' EXIT INT TERM
+  # printf is part of bash, so the password is never an argument of a program (untested).
   printf 'username=%s\npassword=%s\n' "$nuser" "$npass" > "$tmp"
   npass=""
   sudo install -d -m 700 -o root -g root "$CRED_DIR"
@@ -220,6 +246,7 @@ TimeoutIdleSec=0
 WantedBy=remote-fs.target
 EOF
   sudo systemctl daemon-reload
+  # The real test of share name and login: connect once now, show the reason if it fails, and undo everything.
   if ! sudo systemctl start "$u.mount"; then
     err "Could not connect to $(unc "$share"). Reason:"
     sudo journalctl -u "$u.mount" -n 6 --no-pager -o cat | grep -v '^$' >&2
@@ -243,6 +270,7 @@ EOF
   echo "It reconnects by itself after every restart."
 }
 
+# Refuses to run as root: files on the share and sidebar entries must belong to the real user.
 main() {
   if [ "$(id -u)" -eq 0 ]; then
     err "Run map-drive as yourself, not as root (it asks for sudo when needed)."; return 1
