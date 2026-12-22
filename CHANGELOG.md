@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-22
+
+### Fixed
+- `--remove` no longer says "removed" when sudo was refused or the drive is still in use.
+- When reconnect-at-boot cannot be switched on, it says so instead of promising it, and keeps the drive connected.
+- Ctrl+C during setup really stops it.
+- The KDE sidebar file is written beside the original and renamed, so a crash cannot damage it.
+
 ### Docs
 - Plain-English code comments, section by section (no code changes).
 
@@ -44,6 +52,9 @@ All notable changes to this project are documented here. The format follows
   `DEFAULT_SHARE` and `MOUNT_OPTIONS`.
 - Automatic rollback when the first connection fails.
 
-[Unreleased]: https://github.com/H0m3Lab/map-drive/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/H0m3Lab/map-drive/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/H0m3Lab/map-drive/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/H0m3Lab/map-drive/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/H0m3Lab/map-drive/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/H0m3Lab/map-drive/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/H0m3Lab/map-drive/releases/tag/v0.1.0

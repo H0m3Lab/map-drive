@@ -21,7 +21,7 @@
 #   Untrusted:  the share name (it ends up in files root reads), so norm_share checks it. /etc/map-drive.conf is run as
 #               bash, so only root may be able to change it.
 # --- Settings ---
-VERSION="0.1.3"
+VERSION="0.1.4"
 
 set -u
 CONF=${MAP_DRIVE_CONF:-/etc/map-drive.conf}
@@ -101,7 +101,9 @@ entry = (' <bookmark href="%s">\n  <title>%s</title>\n  <info>\n'
 i = s.rfind("</xbel>")
 if i < 0:
     sys.exit("map-drive: %s looks broken; not changed" % path)
-open(path, "w", encoding="utf-8").write(s[:i] + entry + s[i:])
+import os   # written beside it and renamed: a crash never leaves half a file
+open(path + ".tmp", "w", encoding="utf-8").write(s[:i] + entry + s[i:])
+os.replace(path + ".tmp", path)
 PY
   fi
   mkdir -p "$(dirname "$GTK_BOOKMARKS")"
@@ -119,7 +121,9 @@ path, href = sys.argv[1], sys.argv[2]
 s = open(path, encoding="utf-8").read()
 s2 = re.sub(r'\n?[ \t]*<bookmark href="' + re.escape(href) + r'">.*?</bookmark>', '', s, flags=re.S)
 if s2 != s:
-    open(path, "w", encoding="utf-8").write(s2)
+    import os
+    open(path + ".tmp", "w", encoding="utf-8").write(s2)
+    os.replace(path + ".tmp", path)
 PY
   fi
   if [ -f "$GTK_BOOKMARKS" ]; then
@@ -155,9 +159,17 @@ do_remove() {
   u="mnt-$l"
   if [ ! -e "$UNIT_DIR/$u.mount" ]; then err "Drive ${l^^}: is not mapped."; return 1; fi
   grep -q '^# Created by map-drive' "$UNIT_DIR/$u.mount" || { err "/mnt/$l was not set up by map-drive; not touching it."; return 1; }
+  # without sudo nothing below works: stop here instead of claiming the drive is gone
+  sudo true || { err "Drive ${l^^}: not removed (sudo was refused)."; return 1; }
   sudo systemctl disable --now "$u.automount" 2>/dev/null
   sudo systemctl stop "$u.mount" 2>/dev/null
-  sudo rm -f "$UNIT_DIR/$u.mount" "$UNIT_DIR/$u.automount" "$CRED_DIR/$l"
+  if mountpoint -q "/mnt/$l"; then
+    err "Drive ${l^^}: is in use, not removed. Close the files and windows that use it, then try again."
+    sudo systemctl enable --now "$u.automount" 2>/dev/null
+    return 1
+  fi
+  sudo rm -f "$UNIT_DIR/$u.mount" "$UNIT_DIR/$u.automount" "$CRED_DIR/$l" \
+    || { err "Drive ${l^^}: could not remove its settings."; return 1; }
   sudo systemctl daemon-reload
   sudo rmdir "/mnt/$l" 2>/dev/null
   places_remove "$l"
@@ -167,7 +179,7 @@ do_remove() {
 # Ask for what is missing, save the login for root only, write the two units, try the mount once, then switch on
 # connect-when-opened. If the try fails, the units, the login and the folder are removed again.
 do_map() {
-  local l share u nuser npass tmp name uidn gidn
+  local l share u nuser npass tmp name uidn gidn boot=1
   command -v mount.cifs >/dev/null 2>&1 || [ -x /usr/sbin/mount.cifs ] || [ -x /sbin/mount.cifs ] || {
     err "mount.cifs not found. Install cifs-utils first (Gentoo: emerge net-fs/cifs-utils)."; return 1; }
   l=$(norm_letter "${1:-$DEFAULT_LETTER}") || true
@@ -209,7 +221,8 @@ do_map() {
 
   # the temp copy of the NAS password is removed however this ends (Ctrl+C, a failed sudo, ...)
   tmp=$(umask 077; mktemp) || return 1
-  trap 'rm -f "$tmp"' EXIT INT TERM
+  trap 'rm -f "$tmp"' EXIT
+  trap 'rm -f "$tmp"; exit 130' INT TERM   # stop here: carrying on would save a half-finished login
   # printf is part of bash, so the password is never an argument of a program (untested).
   printf 'username=%s\npassword=%s\n' "$nuser" "$npass" > "$tmp"
   npass=""
@@ -259,7 +272,9 @@ EOF
   # that is already mounted), then open it once so the drive is connected right away.
   sudo systemctl stop "$u.mount"
   if ! sudo systemctl enable --now "$u.automount" >/dev/null 2>&1; then
-    err "Connected, but could not turn on reconnect-at-boot. See: journalctl -u $u.automount"
+    err "Could not turn on connect-when-opened. See: journalctl -u $u.automount"
+    boot=0
+    sudo systemctl start "$u.mount"   # at least connected until the next restart
   fi
   ls "/mnt/$l" >/dev/null 2>&1
 
@@ -267,7 +282,8 @@ EOF
   places_add "$l" "${l^^} ($name)"
   say "Drive ${l^^}: connected: $(unc "$share") is at /mnt/$l"
   echo "It is in your file manager's sidebar as \"${l^^} ($name)\" (reopen the file manager if it was open)."
-  echo "It reconnects by itself after every restart."
+  if [ $boot = 1 ]; then echo "It reconnects by itself after every restart."
+  else echo "It does NOT reconnect after a restart. To try again: map-drive --remove $l, then map it again."; fi
 }
 
 # Refuses to run as root: files on the share and sidebar entries must belong to the real user.
