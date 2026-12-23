@@ -60,7 +60,7 @@ sudo() {
     "install -m") cp "${@: -2:1}" "${@: -1}" ;;       # the login file
     "install -d"|"rmdir "*) ;;                        # real folders under / are left alone
     "tee "*) cat > "$2" ;;
-    "rm -f") command "$@" ;;
+    "rm -f"|"test -e"|"test -L") command "$@" ;;
     "systemctl start") case $START in ctrl-c) kill -INT "$BASHPID"; sleep 1 ;; fail) return 1 ;; esac ;;
     "systemctl enable") [ "$ENABLE" = ok ] ;;
   esac
@@ -83,6 +83,21 @@ check "a good drive: login and both units"          "3"   "$(left)"
 check "a good drive: says it reconnects"            "1"   "$(grep -c 'reconnects by itself' "$T/out")"
 ( do_remove x ) > "$T/out" 2>&1
 check "removed: nothing left"                       "0"   "$(left)"
+echo "other=login" > "$CRED_DIR/x"
+try_map fail ok; rc=$?
+check "a login saved before: refused"               "1"   "$rc"
+check "a login saved before: untouched"             "other=login" "$(cat "$CRED_DIR/x")"
+rm "$CRED_DIR/x"; echo "# mine" > "$UNIT_DIR/mnt-x.automount"
+try_map fail ok; rc=$?
+check "somebody's automount unit: refused, kept"    "1 # mine" "$rc $(cat "$UNIT_DIR/mnt-x.automount")"
+rm "$UNIT_DIR/mnt-x.automount"
+try_map ok ok
+printf 'systemd-1 /mnt/x autofs rw 0 0\n//nas/share /mnt/x cifs rw 0 0\n' > "$T/mounts"
+( MOUNTS="$T/mounts" do_remove x ) > "$T/out" 2>&1; rc=$?
+check "a drive that is still mounted is not removed" "1 3" "$rc $(left)"
+printf 'systemd-1 /mnt/x autofs rw 0 0\n//nas/share /mnt/xy cifs rw 0 0\n' > "$T/mounts"
+( MOUNTS="$T/mounts" do_remove x ) > "$T/out" 2>&1; rc=$?
+check "only its automount left: removed"            "0 0" "$rc $(left)"
 unset -f sudo
 
 mv "$MAP_DRIVE_PLACES" "$T/real.xbel"; ln -s "$T/real.xbel" "$MAP_DRIVE_PLACES"; chmod 640 "$T/real.xbel"

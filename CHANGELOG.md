@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-22
+
+### Fixed
+- A login already saved for a letter that is not mapped was replaced, and deleted when the new connection failed. It is left
+  alone now, and map-drive says so. The same for a leftover automount unit.
+- `--remove` with a server that no longer answers: the drive could count as disconnected while it was still mounted, and its
+  settings were removed. The list of mounts decides now, which also answers when the server is gone.
+
 ## [0.1.4] - 2026-12-22
 
 ### Fixed
@@ -52,7 +60,8 @@ All notable changes to this project are documented here. The format follows
   `DEFAULT_SHARE` and `MOUNT_OPTIONS`.
 - Automatic rollback when the first connection fails.
 
-[Unreleased]: https://github.com/H0m3Lab/map-drive/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/H0m3Lab/map-drive/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/H0m3Lab/map-drive/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/H0m3Lab/map-drive/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/H0m3Lab/map-drive/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/H0m3Lab/map-drive/compare/v0.1.1...v0.1.2

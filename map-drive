@@ -21,11 +21,12 @@
 #   Untrusted:  the share name (it ends up in files root reads), so norm_share checks it. /etc/map-drive.conf is run as
 #               bash, so only root may be able to change it.
 # --- Settings ---
-VERSION="0.1.4"
+VERSION="0.1.5"
 
 set -u
 CONF=${MAP_DRIVE_CONF:-/etc/map-drive.conf}
 CRED_DIR=/etc/cifs-credentials
+MOUNTS=${MAP_DRIVE_MOUNTS:-/proc/mounts}   # MAP_DRIVE_MOUNTS: tests only
 UNIT_DIR=/etc/systemd/system
 PLACES=${MAP_DRIVE_PLACES:-$HOME/.local/share/user-places.xbel}      # KDE (Dolphin, file dialogs)
 GTK_BOOKMARKS=${MAP_DRIVE_GTK:-$HOME/.config/gtk-3.0/bookmarks}       # GTK (Nautilus, Nemo, Thunar, dialogs)
@@ -167,7 +168,10 @@ do_remove() {
   sudo true || { err "Drive ${l^^}: not removed (sudo was refused)."; return 1; }
   sudo systemctl disable --now "$u.automount" 2>/dev/null
   sudo systemctl stop "$u.mount" 2>/dev/null
-  if timeout 10 mountpoint -q "/mnt/$l"; then
+  # The mount list answers at once, also when the server is gone; asking the folder itself could hang.
+  # Proven: tests/test.sh "a drive that is still mounted ..."
+  [ -r "$MOUNTS" ] || { err "Drive ${l^^}: not removed (cannot read $MOUNTS)."; return 1; }
+  if awk -v m="/mnt/$l" '$2 == m && $3 != "autofs" { found=1 } END { exit !found }' "$MOUNTS"; then
     err "Drive ${l^^}: is in use, not removed. Close the files and windows that use it, then try again."
     # it is still connected, so only "after a restart" has to be switched on again
     sudo systemctl enable "$u.automount" >/dev/null 2>&1 || err "It will NOT reconnect after a restart."
@@ -216,6 +220,11 @@ do_map() {
   if [ -e "$UNIT_DIR/$u.mount" ]; then
     err "Drive ${l^^}: is already mapped. Remove it first:  map-drive --remove ${l^^}"; return 1
   fi
+  # Undo removes what this run made, so nothing may be there yet: a login or unit someone else made would be replaced and
+  # then deleted. (The login folder is root's: looked at with sudo, after the computer password below.)
+  if [ -e "$UNIT_DIR/$u.automount" ] || [ -L "$UNIT_DIR/$u.automount" ]; then
+    err "$UNIT_DIR/$u.automount already exists and was not finished by map-drive; not touching it. Choose another letter."; return 1
+  fi
   # Never mount over something that is already there.
   if mountpoint -q "/mnt/$l" 2>/dev/null; then
     err "/mnt/$l is already in use by something else."; return 1
@@ -230,6 +239,10 @@ do_map() {
       err "for a few minutes, and even the right password is refused until then."
       return 1
     fi
+  fi
+  if sudo test -e "$CRED_DIR/$l" || sudo test -L "$CRED_DIR/$l"; then
+    err "A login is already saved in $CRED_DIR/$l, but drive ${l^^}: is not mapped. It may belong to something else, so it is kept."
+    err "Choose another letter, or remove it first if you don't need it:  sudo rm $CRED_DIR/$l"; return 1
   fi
   echo "Step 2 of 2: sign in to $(unc "${share%/*}") (the NAS/server account)."
   IFS= read -r -p "  Server username: " nuser
